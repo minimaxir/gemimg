@@ -11,9 +11,9 @@ license = "MIT"
 authors = [{ name = "Max Woolf", email = "max@minimaxir.com" }]
 keywords = ["gemini", "nano-banana", "image generation", "ai"]
 classifiers = []
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "httpx>=0.28.1",
+    "httpx2>=2.18.1",
     "python-dotenv>=1.1.1",
     "orjson>=3.11.3",
     "Pillow>=11.3.0",

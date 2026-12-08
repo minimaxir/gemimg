@@ -3,7 +3,7 @@ import os
 from dataclasses import dataclass, field
 from typing import List, Optional, Union
 
-import httpx
+import httpx2 as httpx
 from dotenv import load_dotenv
 from PIL import Image
 

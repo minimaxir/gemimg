@@ -47,6 +47,7 @@ module-root = ""
 [tool.ruff]
 line-length = 88
 target-version = "py311"
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = [

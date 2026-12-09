@@ -13,6 +13,9 @@ from PIL import Image
 
 from .grid import Grid
 from .utils import (
+    VALID_ASPECTS_FLASH,
+    VALID_ASPECTS_NB3,
+    VALID_ASPECTS_PRO,
     _validate_aspect,
     _validate_image_size,
     _validate_thinking_level,
@@ -70,11 +73,23 @@ class GemImg:
             )
 
     @property
+    def is_nb3(self) -> bool:
+        """Check if the model is a Nano Banana 3 variant."""
+        return "nano-banana-3" in self.model
+
+    @property
     def is_pro(self) -> bool:
         """Check if the model supports image sizes, system prompts, and grids."""
-        return "-pro" in self.model or "nano-banana-3" in self.model
+        return "-pro" in self.model or self.is_nb3
 
-    def generate(  # noqa: PLR0913, PLR0917
+    @property
+    def valid_aspects(self) -> Mapping[str, object]:
+        """The aspect ratio table of the model, keyed by aspect ratio."""
+        if self.is_nb3:
+            return VALID_ASPECTS_NB3
+        return VALID_ASPECTS_PRO if self.is_pro else VALID_ASPECTS_FLASH
+
+    def generate(  # noqa: PLR0912, PLR0913, PLR0917
         self,
         prompt: str | None = None,
         imgs: str | Image.Image | Sequence[str | Image.Image] | None = None,
@@ -90,6 +105,7 @@ class GemImg:
         system_prompt: str | None = None,
         grid: Grid | None = None,
         thinking_level: str = "MEDIUM",
+        transparent: bool = False,
     ) -> "ImageGen | None":
         """Generate or edit images from a text prompt and/or input images.
 
@@ -111,6 +127,8 @@ class GemImg:
                 `aspect_ratio` and `image_size`.
             thinking_level: Thinking level, "MINIMAL", "MEDIUM", or "HIGH"
                 (Pro models only).
+            transparent: Generate a PNG with a transparent background (Nano
+                Banana 3 only).
 
         Returns:
             The combined results of all successful generations, or None if every
@@ -118,8 +136,9 @@ class GemImg:
 
         Raises:
             ValueError: If neither prompt nor imgs is given, if a grid is used with
-                a non-Pro model, if n < 1, or if the aspect ratio, image size,
-                or thinking level is invalid.
+                a non-Pro model, if transparent is used with a model other than
+                Nano Banana 3, if n < 1, or if the aspect ratio, image size, or
+                thinking level is invalid.
         """
         if not prompt and not imgs:
             raise ValueError("Either 'prompt' or 'imgs' must be provided")
@@ -141,6 +160,8 @@ class GemImg:
 
         if n < 1:
             raise ValueError("n must be at least 1.")
+        if transparent and not self.is_nb3:
+            raise ValueError("Transparent backgrounds require a Nano Banana 3 model")
 
         # Ensure imgs is a list
         if isinstance(imgs, str | Image.Image):
@@ -151,7 +172,11 @@ class GemImg:
         if prompt:
             parts.append({"text": prompt.strip()})
 
-        image_config = {"aspectRatio": _validate_aspect(aspect_ratio, self.is_pro)}
+        image_config = {
+            "aspectRatio": _validate_aspect(aspect_ratio, self.valid_aspects)
+        }
+        if transparent:
+            image_config["background"] = "TRANSPARENT"
         generation_config: dict[str, object] = {
             "imageConfig": image_config,
             "responseModalities": ["Image"],

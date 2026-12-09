@@ -93,6 +93,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Thinking level for the generation (Pro models only).",
     )
     parser.add_argument(
+        "--transparent",
+        action="store_true",
+        help="Generate a transparent background (Nano Banana 3 only).",
+    )
+    parser.add_argument(
         "--system-prompt",
         default=None,
         help="System prompt for the generation (Pro models only).",
@@ -223,6 +228,7 @@ def main() -> None:
         image_size=args.image_size,
         system_prompt=args.system_prompt,
         thinking_level=args.thinking_level,
+        transparent=args.transparent,
         grid=grid,
     )
 

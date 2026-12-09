@@ -1,16 +1,11 @@
-"""Grid class for generating images in grid layouts with Nano Banana Pro."""
+"""Grid class for generating images in grid layouts with Nano Banana 3 or Pro."""
 
 import logging
 from dataclasses import dataclass
 
 from PIL import Image
 
-from .utils import (
-    IMAGE_SIZE_SCALES,
-    VALID_ASPECTS_PRO,
-    _validate_aspect,
-    _validate_image_size,
-)
+from .utils import VALID_ASPECTS_NB3, _validate_aspect, _validate_image_size
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +17,8 @@ class Grid:
     """Represents a grid configuration for multi-image generation.
 
     This class encapsulates grid parameters for generating multiple images
-    in a single API call using Nano Banana Pro's grid generation capabilities.
+    in a single API call using the grid generation capabilities of Nano Banana 3
+    and Nano Banana Pro. Resolutions are those of Nano Banana 3.
 
     Attributes:
         rows: Number of rows in the grid
@@ -53,7 +49,7 @@ class Grid:
                 "This may result in poor image quality or generation failures."
             )
 
-        _validate_aspect(self.aspect_ratio, is_pro=True)
+        _validate_aspect(self.aspect_ratio, VALID_ASPECTS_NB3)
         _validate_image_size(self.image_size)
 
     @property
@@ -72,9 +68,7 @@ class Grid:
         Returns:
             Tuple of (width, height) in pixels for the complete grid
         """
-        base_width, base_height = VALID_ASPECTS_PRO[self.aspect_ratio]
-        scale = IMAGE_SIZE_SCALES[self.image_size]
-        return (base_width * scale, base_height * scale)
+        return VALID_ASPECTS_NB3[self.aspect_ratio][self.image_size]
 
     @property
     def output_resolution(self) -> tuple[int, int]:

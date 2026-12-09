@@ -3,7 +3,7 @@
 import base64
 import io
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from PIL import Image, PngImagePlugin
@@ -40,24 +40,44 @@ VALID_ASPECTS_PRO: dict[str, tuple[int, int]] = {
 # Pro image sizes and their resolution multiplier over the 1K base resolution
 IMAGE_SIZE_SCALES: dict[str, int] = {"1K": 1, "2K": 2, "4K": 4}
 
+# https://aistudio.google.com/docs/image-generation (Aspect ratios and image size)
+# Nano Banana 3 output dimensions per image size, which are not exact multiples
+# of the 1K dimensions
+VALID_ASPECTS_NB3: dict[str, dict[str, tuple[int, int]]] = {
+    "1:1": {"1K": (1024, 1024), "2K": (2048, 2048), "4K": (4096, 4096)},
+    "1:4": {"1K": (512, 2048), "2K": (1024, 4096), "4K": (2048, 8192)},
+    "1:8": {"1K": (352, 2816), "2K": (704, 5632), "4K": (1408, 11264)},
+    "2:3": {"1K": (832, 1248), "2K": (1664, 2496), "4K": (3328, 4992)},
+    "3:2": {"1K": (1248, 832), "2K": (2496, 1664), "4K": (4992, 3328)},
+    "3:4": {"1K": (864, 1152), "2K": (1752, 2336), "4K": (3504, 4672)},
+    "4:1": {"1K": (2048, 512), "2K": (4096, 1024), "4K": (8192, 2048)},
+    "4:3": {"1K": (1152, 864), "2K": (2336, 1752), "4K": (4672, 3504)},
+    "4:5": {"1K": (895, 1120), "2K": (1817, 2272), "4K": (3634, 4544)},
+    "5:4": {"1K": (1120, 895), "2K": (2272, 1817), "4K": (4544, 3634)},
+    "8:1": {"1K": (2816, 352), "2K": (5632, 704), "4K": (11264, 1408)},
+    "9:16": {"1K": (756, 1344), "2K": (1530, 2720), "4K": (3060, 5440)},
+    "16:9": {"1K": (1344, 756), "2K": (2720, 1530), "4K": (5440, 3060)},
+    "21:9": {"1K": (1493, 640), "2K": (3061, 1312), "4K": (6122, 2624)},
+}
+
 # Thinking levels supported by Nano Banana 3 and Pro models
 THINKING_LEVELS: tuple[str, ...] = ("MINIMAL", "MEDIUM", "HIGH")
 
-# Combine all valid dimensions from both models for image validation
+# Combine all valid dimensions from all models for image validation
 _ALL_VALID_DIMS = set(VALID_ASPECTS_FLASH.values()) | set(VALID_ASPECTS_PRO.values())
 _ALL_VALID_DIMS_SET = {
     (w * scale, h * scale)
     for w, h in _ALL_VALID_DIMS
     for scale in IMAGE_SIZE_SCALES.values()
-}
+} | {dims for sizes in VALID_ASPECTS_NB3.values() for dims in sizes.values()}
 
 
-def _validate_aspect(aspect_ratio: str, is_pro: bool = False) -> str:
+def _validate_aspect(aspect_ratio: str, valid_aspects: Mapping[str, object]) -> str:
     """Validate an aspect ratio for the specified model.
 
     Args:
         aspect_ratio: The aspect ratio string to validate (e.g., "16:9")
-        is_pro: Whether validating for Pro model. If False, validates for Flash.
+        valid_aspects: The model's aspect ratio table, keyed by aspect ratio.
 
     Returns:
         The validated aspect ratio string
@@ -65,7 +85,6 @@ def _validate_aspect(aspect_ratio: str, is_pro: bool = False) -> str:
     Raises:
         ValueError: If the aspect ratio is not supported by the model
     """
-    valid_aspects = VALID_ASPECTS_PRO if is_pro else VALID_ASPECTS_FLASH
     if aspect_ratio not in valid_aspects:
         raise ValueError(
             f"'{aspect_ratio}' is invalid. "

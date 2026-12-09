@@ -98,6 +98,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Generate a transparent background (Nano Banana 3 only).",
     )
     parser.add_argument(
+        "--noslop",
+        action="store_true",
+        help="Instruct the model to avoid common tells of AI-generated images, "
+        "using the HIGH thinking level.",
+    )
+    parser.add_argument(
         "--system-prompt",
         default=None,
         help="System prompt for the generation (Pro models only).",
@@ -229,6 +235,7 @@ def main() -> None:
         system_prompt=args.system_prompt,
         thinking_level=args.thinking_level,
         transparent=args.transparent,
+        noslop=args.noslop,
         grid=grid,
     )
 

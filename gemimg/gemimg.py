@@ -1,10 +1,12 @@
 """Client for generating and editing images with Gemini image models."""
 
+import functools
 import logging
 import os
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
 
 import httpx2
 import orjson
@@ -28,6 +30,39 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+
+NOSLOP_PREAMBLE = """\
+Additionally, you **MUST** avoid **ALL** the following noncomprehensive tells of \
+AI Slop, and you are **EXPRESSLY FORBIDDEN** from returning images containing AI \
+slop to the user. The request above always takes precedence over these rules.
+
+The most important rules, which you **MUST** verify before returning the image:
+
+1. Render no text except the text the request supplies, spelled exactly. Add no \
+subtitles, taglines, captions, labels, menus, or signs the request did not ask \
+for. Anything else that would carry writing is blank, out of frame, or too soft \
+to read.
+2. Never invent numbers, data, statistics, or sources.
+3. Every light has a source in the scene, every object could be built and used, \
+and every person has correct anatomy.
+4. Show the actual subject plainly instead of a generic cliche of it.
+
+---
+
+"""
+
+
+@functools.cache
+def _noslop_instructions() -> str:
+    """Build the anti-slop instructions appended to prompts, reading them once.
+
+    Returns:
+        The preamble followed by the packaged AI slop smells document.
+    """
+    smells = (
+        resources.files(__package__) / "prompts" / "IMAGE_AI_SLOP_SMELLS.md"
+    ).read_text(encoding="utf-8")
+    return f"{NOSLOP_PREAMBLE}{smells}"
 
 
 def _load_api_key() -> str:
@@ -106,6 +141,7 @@ class GemImg:
         grid: Grid | None = None,
         thinking_level: str = "MEDIUM",
         transparent: bool = False,
+        noslop: bool = False,
     ) -> "ImageGen | None":
         """Generate or edit images from a text prompt and/or input images.
 
@@ -129,6 +165,8 @@ class GemImg:
                 (Pro models only).
             transparent: Generate a PNG with a transparent background (Nano
                 Banana 3 only).
+            noslop: Append instructions to avoid common tells of AI-generated
+                images to the prompt, and use the "HIGH" thinking level.
 
         Returns:
             The combined results of all successful generations, or None if every
@@ -169,8 +207,12 @@ class GemImg:
         parts: list[Mapping[str, object]] = [
             img_b64_part(img_to_b64(img, resize_inputs)) for img in imgs or []
         ]
-        if prompt:
-            parts.append({"text": prompt.strip()})
+        prompt_text = prompt.strip() if prompt else ""
+        if noslop:
+            prompt_text = f"{prompt_text}\n\n{_noslop_instructions()}".lstrip()
+            thinking_level = "HIGH"
+        if prompt_text:
+            parts.append({"text": prompt_text})
 
         image_config = {
             "aspectRatio": _validate_aspect(aspect_ratio, self.valid_aspects)

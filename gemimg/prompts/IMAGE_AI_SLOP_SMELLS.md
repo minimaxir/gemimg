@@ -83,7 +83,7 @@ This is a list of those defaults for still images, written for the model generat
 #### Objects That Can't Work
 
 - **Smell:** Plausible at a glance, unusable in practice: guitars with the wrong number of strings, scrambled keyboard layouts, chairs with three and a half legs, staircases to nowhere.
-- **Instead:** Build every object so someone could use it: correct counts, parts that connect, mechanisms that could move. When a reference image of a product is supplied, match it exactly and invent no features.
+- **Instead:** Build every object so someone could use it: correct counts, parts that connect, mechanisms that could move. Thin parts count too: every string, cable, chain, and fishing line is visible and runs unbroken from one attachment to the other, with no stray extra lines. When a reference image of a product is supplied, match it exactly and invent no features.
 
 #### Background Melt & "Generic Anywhere"
 

@@ -132,7 +132,7 @@ This is a list of those defaults for still images, written for the model generat
 #### Fake Media & Style Bleed
 
 - **Smell:** "Watercolor" with uniform paper texture and blooms where no water would pool. Brushstrokes that ignore the form they describe. Cross-hatching that dissolves into digital speckle. A photoreal 3D hand on a flat cel-shaded character.
-- **Instead:** Make only marks the medium could make: strokes that follow form, washes that pool where water would, lines a gouge could carve. Keep one rendering logic across the whole image.
+- **Instead:** Make only marks the medium could make: strokes that follow form, washes that pool where water would, lines a gouge could carve. Keep one rendering logic across the whole image. Pixel art is low-resolution art: draw it as if on a canvas no more than 256 pixels wide, then scale it up with hard-edged square pixels, so every pixel is the same size across the whole image. Keep the palette small and fixed, with nothing blurred, glowing, antialiased, or drawn finer than that grid. Vector art is solid flat fills with crisp edges: no gradients, grain, soft shading, or painterly texture.
 
 #### Filler Illustration & Fake Vectors
 

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -52,7 +53,7 @@ class GemImg:
 
     api_key: str = field(default_factory=_load_api_key, repr=False)
     client: httpx2.Client = field(default_factory=httpx2.Client, repr=False)
-    model: str = "gemini-2.5-flash-image"
+    model: str = "gemini-nano-banana-3"
     base_url: str = field(default=DEFAULT_BASE_URL, repr=False)
 
     def __post_init__(self) -> None:
@@ -69,8 +70,8 @@ class GemImg:
 
     @property
     def is_pro(self) -> bool:
-        """Check if the model is a pro variant."""
-        return "-pro" in self.model
+        """Check if the model supports image sizes, system prompts, and grids."""
+        return "-pro" in self.model or "nano-banana-3" in self.model
 
     def generate(  # noqa: PLR0913, PLR0917
         self,
@@ -80,7 +81,7 @@ class GemImg:
         resize_inputs: bool = True,
         save: bool = True,
         save_dir: str = "",
-        temperature: float = 1.0,
+        temperature: float | None = None,
         webp: bool = False,
         n: int = 1,
         store_prompt: bool = False,
@@ -97,7 +98,8 @@ class GemImg:
             resize_inputs: Whether to downscale input images before upload.
             save: Whether to save the generated images to disk.
             save_dir: Directory to save images in.
-            temperature: Sampling temperature.
+            temperature: Deprecated and ignored: Nano Banana 3 does not accept
+                sampling parameters.
             webp: Save as WEBP instead of PNG.
             n: Number of generations to run with the same inputs.
             store_prompt: Whether to store the prompt in PNG metadata.
@@ -112,11 +114,19 @@ class GemImg:
 
         Raises:
             ValueError: If neither prompt nor imgs is given, if a grid is used with
-                a non-Pro model, if n < 1, if n > 1 at temperature 0, or if the
-                aspect ratio or image size is invalid.
+                a non-Pro model, if n < 1, or if the aspect ratio or image size
+                is invalid.
         """
         if not prompt and not imgs:
             raise ValueError("Either 'prompt' or 'imgs' must be provided")
+
+        if temperature is not None:
+            warnings.warn(
+                "`temperature` is deprecated and ignored, since Nano Banana 3 "
+                "does not accept it. It will be removed in a future release.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         # If grid is provided, use its aspect_ratio and image_size
         if grid is not None:
@@ -127,10 +137,6 @@ class GemImg:
 
         if n < 1:
             raise ValueError("n must be at least 1.")
-        if n > 1 and temperature == 0:
-            raise ValueError(
-                "Generating multiple images at temperature = 0.0 is redundant."
-            )
 
         # Ensure imgs is a list
         if isinstance(imgs, str | Image.Image):
@@ -144,7 +150,6 @@ class GemImg:
         image_config = {"aspectRatio": _validate_aspect(aspect_ratio, self.is_pro)}
         payload: dict[str, object] = {
             "generationConfig": {
-                "temperature": temperature,
                 "imageConfig": image_config,
                 "responseModalities": ["Image"],
             },
@@ -228,7 +233,7 @@ class GemImg:
         images = [
             b64_to_img(part["inlineData"]["data"])
             for part in candidate["content"]["parts"]
-            if "inlineData" in part
+            if "inlineData" in part and not part.get("thought")
         ]
 
         # If grid is provided, slice the generated image(s) into subimages

@@ -46,7 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "Defaults to the GEMINI_API_KEY environment variable.",
     )
     parser.add_argument(
-        "--model", default="gemini-2.5-flash-image", help="The model to use."
+        "--model", default="gemini-nano-banana-3", help="The model to use."
     )
     parser.add_argument(
         "--base-url",
@@ -66,7 +66,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir", default="", help="Directory to save the generated images."
     )
     parser.add_argument(
-        "--temperature", type=float, default=1.0, help="Generation temperature."
+        "--temperature",
+        type=float,
+        default=None,
+        help="Deprecated and ignored: Nano Banana 3 does not accept it.",
     )
     parser.add_argument(
         "--webp", action="store_true", help="Save as WEBP instead of PNG."

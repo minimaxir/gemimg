@@ -40,6 +40,9 @@ VALID_ASPECTS_PRO: dict[str, tuple[int, int]] = {
 # Pro image sizes and their resolution multiplier over the 1K base resolution
 IMAGE_SIZE_SCALES: dict[str, int] = {"1K": 1, "2K": 2, "4K": 4}
 
+# Thinking levels supported by Nano Banana 3 and Pro models
+THINKING_LEVELS: tuple[str, ...] = ("MINIMAL", "MEDIUM", "HIGH")
+
 # Combine all valid dimensions from both models for image validation
 _ALL_VALID_DIMS = set(VALID_ASPECTS_FLASH.values()) | set(VALID_ASPECTS_PRO.values())
 _ALL_VALID_DIMS_SET = {
@@ -89,6 +92,27 @@ def _validate_image_size(image_size: str) -> str:
             f"got {image_size}"
         )
     return image_size
+
+
+def _validate_thinking_level(thinking_level: str) -> str:
+    """Validate a thinking level, case-insensitively.
+
+    Args:
+        thinking_level: The thinking level to validate (e.g., "high")
+
+    Returns:
+        The validated thinking level in upper case
+
+    Raises:
+        ValueError: If the thinking level is not one of THINKING_LEVELS
+    """
+    level = thinking_level.upper()
+    if level not in THINKING_LEVELS:
+        raise ValueError(
+            f"thinking_level must be one of {', '.join(THINKING_LEVELS)}, "
+            f"got {thinking_level}"
+        )
+    return level
 
 
 def resize_image(img: Image.Image, max_size: int = 1024) -> Image.Image:

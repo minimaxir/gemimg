@@ -15,6 +15,7 @@ from .grid import Grid
 from .utils import (
     _validate_aspect,
     _validate_image_size,
+    _validate_thinking_level,
     b64_to_img,
     img_b64_part,
     img_to_b64,
@@ -88,6 +89,7 @@ class GemImg:
         image_size: str = "2K",
         system_prompt: str | None = None,
         grid: Grid | None = None,
+        thinking_level: str = "MEDIUM",
     ) -> "ImageGen | None":
         """Generate or edit images from a text prompt and/or input images.
 
@@ -107,6 +109,8 @@ class GemImg:
             system_prompt: System prompt (Pro models only).
             grid: Grid layout to generate and slice (Pro models only). Overrides
                 `aspect_ratio` and `image_size`.
+            thinking_level: Thinking level, "MINIMAL", "MEDIUM", or "HIGH"
+                (Pro models only).
 
         Returns:
             The combined results of all successful generations, or None if every
@@ -114,8 +118,8 @@ class GemImg:
 
         Raises:
             ValueError: If neither prompt nor imgs is given, if a grid is used with
-                a non-Pro model, if n < 1, or if the aspect ratio or image size
-                is invalid.
+                a non-Pro model, if n < 1, or if the aspect ratio, image size,
+                or thinking level is invalid.
         """
         if not prompt and not imgs:
             raise ValueError("Either 'prompt' or 'imgs' must be provided")
@@ -148,15 +152,19 @@ class GemImg:
             parts.append({"text": prompt.strip()})
 
         image_config = {"aspectRatio": _validate_aspect(aspect_ratio, self.is_pro)}
+        generation_config: dict[str, object] = {
+            "imageConfig": image_config,
+            "responseModalities": ["Image"],
+        }
         payload: dict[str, object] = {
-            "generationConfig": {
-                "imageConfig": image_config,
-                "responseModalities": ["Image"],
-            },
+            "generationConfig": generation_config,
             "contents": [{"parts": parts}],
         }
         if self.is_pro:
             image_config["imageSize"] = _validate_image_size(image_size)
+            generation_config["thinkingConfig"] = {
+                "thinkingLevel": _validate_thinking_level(thinking_level)
+            }
             if system_prompt:
                 payload["system_instruction"] = {
                     "parts": [{"text": system_prompt.strip()}]
@@ -264,6 +272,7 @@ class GemImg:
                 Usage(
                     prompt_tokens=usage_metadata.get("promptTokenCount", -1),
                     completion_tokens=usage_metadata.get("candidatesTokenCount", -1),
+                    thinking_tokens=usage_metadata.get("thoughtsTokenCount", 0),
                 )
             ],
             subimages=subimages,
@@ -277,16 +286,18 @@ class Usage:
 
     Attributes:
         prompt_tokens: Number of input tokens.
-        completion_tokens: Number of output tokens.
+        completion_tokens: Number of output tokens, excluding thinking.
+        thinking_tokens: Number of thinking tokens, 0 for models that do not think.
     """
 
     prompt_tokens: int
     completion_tokens: int
+    thinking_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
-        """Total number of input and output tokens."""
-        return self.prompt_tokens + self.completion_tokens
+        """Total number of input, output, and thinking tokens."""
+        return self.prompt_tokens + self.completion_tokens + self.thinking_tokens
 
 
 @dataclass

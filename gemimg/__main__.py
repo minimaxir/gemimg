@@ -11,7 +11,7 @@ from PIL import Image
 
 from .gemimg import DEFAULT_BASE_URL, GemImg
 from .grid import Grid
-from .utils import save_image
+from .utils import THINKING_LEVELS, save_image
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +84,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--image-size",
         default="2K",
         help="Image size for the generation (Pro models only).",
+    )
+    parser.add_argument(
+        "--thinking-level",
+        type=str.upper,
+        choices=THINKING_LEVELS,
+        default="MEDIUM",
+        help="Thinking level for the generation (Pro models only).",
     )
     parser.add_argument(
         "--system-prompt",
@@ -215,6 +222,7 @@ def main() -> None:
         store_prompt=args.store_prompt,
         image_size=args.image_size,
         system_prompt=args.system_prompt,
+        thinking_level=args.thinking_level,
         grid=grid,
     )
 

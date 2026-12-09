@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
 
 [project]
 name = "gemimg"
@@ -8,12 +8,18 @@ version = "0.4.0"
 description = "Lightweight wrapper for generating and editing images from Nano Banana / Gemini 2.5 Flash Image."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Max Woolf", email = "max@minimaxir.com" }]
 keywords = ["gemini", "nano-banana", "image generation", "ai"]
-classifiers = []
-requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+requires-python = ">=3.11"
 dependencies = [
-    "httpx>=0.28.1",
+    "httpx2>=2.18.1",
     "python-dotenv>=1.1.1",
     "orjson>=3.11.3",
     "Pillow>=11.3.0",
@@ -21,9 +27,45 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/minimaxir/gemimg"
+Source = "https://github.com/minimaxir/gemimg"
+Issues = "https://github.com/minimaxir/gemimg/issues"
+Changelog = "https://github.com/minimaxir/gemimg/releases"
 
 [project.scripts]
 gemimg = "gemimg.__main__:main"
 
-[tool.setuptools.packages.find]
-include = ["gemimg*"]
+[dependency-groups]
+dev = [
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "ruff>=0.17",
+]
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "PERF", "N", "S", "C4",
+    "D", "ANN", "T20", "ERA",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "S101", "D100", "D101", "D102", "D103", "D107"]
+"gemimg/__main__.py" = ["T201"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["gemimg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

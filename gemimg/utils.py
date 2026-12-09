@@ -1,14 +1,16 @@
+"""Image encoding, validation, and saving helpers for the Gemini image API."""
+
 import base64
 import io
 import math
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
 
 from PIL import Image, PngImagePlugin
 
 # https://ai.google.dev/gemini-api/docs/image-generation#aspect_ratios
 # Gemini 2.5 Flash Image aspect ratios
-VALID_ASPECTS_FLASH: Dict[str, Tuple[int, int]] = {
+VALID_ASPECTS_FLASH: dict[str, tuple[int, int]] = {
     "1:1": (1024, 1024),
     "2:3": (832, 1248),
     "3:2": (1248, 832),
@@ -22,7 +24,7 @@ VALID_ASPECTS_FLASH: Dict[str, Tuple[int, int]] = {
 }
 
 # Gemini 3 Pro Image aspect ratios (1K resolution)
-VALID_ASPECTS_PRO: Dict[str, Tuple[int, int]] = {
+VALID_ASPECTS_PRO: dict[str, tuple[int, int]] = {
     "1:1": (1024, 1024),
     "2:3": (848, 1264),
     "3:2": (1264, 848),
@@ -35,21 +37,20 @@ VALID_ASPECTS_PRO: Dict[str, Tuple[int, int]] = {
     "21:9": (1584, 672),
 }
 
-_VALID_ASPECTS_FLASH_SET = set(VALID_ASPECTS_FLASH.keys())
-_VALID_ASPECTS_PRO_SET = set(VALID_ASPECTS_PRO.keys())
+# Pro image sizes and their resolution multiplier over the 1K base resolution
+IMAGE_SIZE_SCALES: dict[str, int] = {"1K": 1, "2K": 2, "4K": 4}
 
 # Combine all valid dimensions from both models for image validation
 _ALL_VALID_DIMS = set(VALID_ASPECTS_FLASH.values()) | set(VALID_ASPECTS_PRO.values())
-_ALL_VALID_DIMS_SET = (
-    _ALL_VALID_DIMS
-    | {(w * 2, h * 2) for w, h in _ALL_VALID_DIMS}
-    | {(w * 4, h * 4) for w, h in _ALL_VALID_DIMS}
-)
+_ALL_VALID_DIMS_SET = {
+    (w * scale, h * scale)
+    for w, h in _ALL_VALID_DIMS
+    for scale in IMAGE_SIZE_SCALES.values()
+}
 
 
 def _validate_aspect(aspect_ratio: str, is_pro: bool = False) -> str:
-    """
-    Validate an aspect ratio for the specified model.
+    """Validate an aspect ratio for the specified model.
 
     Args:
         aspect_ratio: The aspect ratio string to validate (e.g., "16:9")
@@ -61,21 +62,40 @@ def _validate_aspect(aspect_ratio: str, is_pro: bool = False) -> str:
     Raises:
         ValueError: If the aspect ratio is not supported by the model
     """
-    valid_set = _VALID_ASPECTS_PRO_SET if is_pro else _VALID_ASPECTS_FLASH_SET
-    valid_dict = VALID_ASPECTS_PRO if is_pro else VALID_ASPECTS_FLASH
-
-    if aspect_ratio not in valid_set:
+    valid_aspects = VALID_ASPECTS_PRO if is_pro else VALID_ASPECTS_FLASH
+    if aspect_ratio not in valid_aspects:
         raise ValueError(
             f"'{aspect_ratio}' is invalid. "
-            f"Supported aspect ratios: {', '.join(valid_dict.keys())}"
+            f"Supported aspect ratios: {', '.join(valid_aspects)}"
         )
     return aspect_ratio
 
 
-def resize_image(img: Image.Image, max_size: int = 1024) -> Image.Image:
+def _validate_image_size(image_size: str) -> str:
+    """Validate a Pro model image size.
+
+    Args:
+        image_size: The image size string to validate (e.g., "2K")
+
+    Returns:
+        The validated image size string
+
+    Raises:
+        ValueError: If the image size is not one of IMAGE_SIZE_SCALES
     """
-    Resize an image so that its maximum dimension (width or height) is `max_size`
-    while maintaining the aspect ratio.
+    if image_size not in IMAGE_SIZE_SCALES:
+        raise ValueError(
+            f"image_size must be one of {', '.join(IMAGE_SIZE_SCALES)}, "
+            f"got {image_size}"
+        )
+    return image_size
+
+
+def resize_image(img: Image.Image, max_size: int = 1024) -> Image.Image:
+    """Resize an image so its largest dimension is at most `max_size`.
+
+    The aspect ratio is preserved, and images whose dimensions match an API
+    output resolution are returned unchanged.
 
     Args:
         img: The PIL Image to resize.
@@ -84,7 +104,6 @@ def resize_image(img: Image.Image, max_size: int = 1024) -> Image.Image:
     Returns:
         The resized PIL Image.
     """
-
     # if the image is from the API, do not resize
     if img.size in _ALL_VALID_DIMS_SET:
         return img
@@ -103,9 +122,8 @@ def resize_image(img: Image.Image, max_size: int = 1024) -> Image.Image:
     return img.resize((new_width, new_height), Image.Resampling.LANCZOS)
 
 
-def img_to_b64(img: Union[str, Image.Image], resize: bool = True) -> str:
-    """
-    Convert an input image (or path to an image) to a base64-encoded string.
+def img_to_b64(img: str | Image.Image, resize: bool = True) -> str:
+    """Convert an input image (or path to an image) to a base64-encoded string.
 
     Args:
         img: The image or path to the image.
@@ -126,8 +144,7 @@ def img_to_b64(img: Union[str, Image.Image], resize: bool = True) -> str:
 
 
 def b64_to_img(img_b64: str) -> Image.Image:
-    """
-    Convert a base64-encoded image string into a PIL Image object.
+    """Convert a base64-encoded image string into a PIL Image object.
 
     Args:
         img_b64: The base64-encoded image string.
@@ -139,9 +156,8 @@ def b64_to_img(img_b64: str) -> Image.Image:
     return Image.open(io.BytesIO(img_data))
 
 
-def img_b64_part(img_b64: str) -> dict:
-    """
-    Create the part formatting for a base64-encoded image for the Gemini API.
+def img_b64_part(img_b64: str) -> dict[str, dict[str, str]]:
+    """Create the part formatting for a base64-encoded image for the Gemini API.
 
     Args:
         img_b64: The base64-encoded image string.
@@ -156,10 +172,9 @@ def save_image(
     img: Image.Image,
     path: str,
     store_prompt: bool = False,
-    prompt: Optional[str] = None,
+    prompt: str | None = None,
 ) -> None:
-    """
-    Save an image to a file path, optionally with prompt metadata for PNG files.
+    """Save an image to a file path, optionally with prompt metadata for PNG files.
 
     Args:
         img: The PIL Image to save.
@@ -176,23 +191,20 @@ def save_image(
 
 
 def save_images_batch(
-    images: List[Image.Image],
+    images: Sequence[Image.Image],
     response_id: str,
     save_dir: str,
     file_extension: str,
-    store_prompt: bool = False,
-    prompt: Optional[str] = None,
-) -> List[str]:
-    """
-    Save a batch of images with consistent naming and return their paths.
+    prompt: str | None = None,
+) -> list[str]:
+    """Save a batch of images with consistent naming and return their paths.
 
     Args:
-        images: List of PIL Images to save.
+        images: PIL Images to save.
         response_id: The response ID to use as filename base.
         save_dir: Directory to save images in.
         file_extension: File extension (e.g., "png", "webp").
-        store_prompt: Whether to store the prompt in PNG metadata.
-        prompt: The prompt text to store in metadata.
+        prompt: Prompt text to store in PNG metadata, or None to store nothing.
 
     Returns:
         List of relative image paths that were saved.
@@ -201,23 +213,21 @@ def save_images_batch(
     for idx, img in enumerate(images):
         suffix = "" if len(images) == 1 else f"-{idx:02d}"
         image_path = f"{response_id}{suffix}.{file_extension}"
-        full_path = Path(save_dir) / image_path
-        save_image(img, str(full_path), store_prompt, prompt)
+        save_image(img, str(Path(save_dir) / image_path), prompt is not None, prompt)
         saved_paths.append(image_path)
     return saved_paths
 
 
 def composite_images(
-    images: List[Union[str, Image.Image]],
-    rows: Optional[int] = None,
-    cols: Optional[int] = None,
-    background_color: Union[str, Tuple[int, int, int]] = "white",
+    images: Sequence[str | Image.Image],
+    rows: int | None = None,
+    cols: int | None = None,
+    background_color: str | tuple[int, int, int] = "white",
 ) -> Image.Image:
-    """
-    Composite multiple images into a single grid image.
+    """Composite multiple images into a single grid image.
 
     Args:
-        images: List of file paths (strings) or PIL Image objects
+        images: File paths (strings) or PIL Image objects
         rows: Number of rows in the grid. If None, will be calculated based on cols
         cols: Number of columns in the grid. If None, will be calculated based on rows
         background_color: Background color for empty cells (default: "white")
@@ -226,34 +236,26 @@ def composite_images(
         PIL Image object containing the composite grid
 
     Raises:
-        ValueError: If no rows or cols specified, or if images list is empty
+        ValueError: If the grid is too small for the images, or images is empty
         FileNotFoundError: If a file path doesn't exist
     """
-
     if not images:
         raise ValueError("Images list cannot be empty")
 
     # Load all images and ensure they're PIL Image objects
-    loaded_images: List[Image.Image] = []
-    for img in images:
-        if isinstance(img, str):
-            # It's a file path
-            loaded_images.append(Image.open(img))
-        else:
-            # It's already a PIL Image
-            loaded_images.append(img)
-
+    loaded_images = [Image.open(img) if isinstance(img, str) else img for img in images]
     num_images = len(loaded_images)
 
     # Calculate grid dimensions
-    if rows is None and cols is None:
-        # Default to roughly square grid
-        cols = math.ceil(math.sqrt(num_images))
+    if cols is None:
+        # Default to roughly square grid if rows is also unset
+        cols = (
+            math.ceil(math.sqrt(num_images))
+            if rows is None
+            else math.ceil(num_images / rows)
+        )
+    if rows is None:
         rows = math.ceil(num_images / cols)
-    elif rows is None:
-        rows = math.ceil(num_images / cols)
-    elif cols is None:
-        cols = math.ceil(num_images / rows)
 
     # Validate that grid can accommodate all images
     if rows * cols < num_images:
@@ -262,22 +264,16 @@ def composite_images(
     # Get dimensions from the first image (assuming all are equal as per requirements)
     img_width, img_height = loaded_images[0].size
 
-    # Create the composite image
-    composite_width = cols * img_width
-    composite_height = rows * img_height
-
-    # Determine mode based on first image
-    mode = loaded_images[0].mode
-    composite = Image.new(mode, (composite_width, composite_height), background_color)
+    # Create the composite image, determining mode based on first image
+    composite = Image.new(
+        loaded_images[0].mode,
+        (cols * img_width, rows * img_height),
+        background_color,
+    )
 
     # Place images in the grid
     for idx, img in enumerate(loaded_images):
-        row = idx // cols
-        col = idx % cols
-
-        x_offset = col * img_width
-        y_offset = row * img_height
-
-        composite.paste(img, (x_offset, y_offset))
+        row, col = divmod(idx, cols)
+        composite.paste(img, (col * img_width, row * img_height))
 
     return composite

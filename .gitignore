@@ -8,7 +8,7 @@ test_notebooks/
 .vscode/
 __pycache__/
 .ipynb_checkpoints
-gemimg.egg-info/
+*.egg-info/
 dist/
 build/
-AGENTS.md
+uv.lock

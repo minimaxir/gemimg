@@ -2,13 +2,19 @@
 
 import logging
 from dataclasses import dataclass
-from typing import List, Tuple
 
 from PIL import Image
 
-from .utils import VALID_ASPECTS_PRO, _validate_aspect
+from .utils import (
+    IMAGE_SIZE_SCALES,
+    VALID_ASPECTS_PRO,
+    _validate_aspect,
+    _validate_image_size,
+)
 
 logger = logging.getLogger(__name__)
+
+MAX_RECOMMENDED_CELLS = 16
 
 
 @dataclass
@@ -36,21 +42,19 @@ class Grid:
         """Validate grid parameters."""
         if self.rows < 1 or self.cols < 1:
             raise ValueError(
-                f"Grid dimensions must be positive integers, got rows={self.rows}, cols={self.cols}"
+                "Grid dimensions must be positive integers, "
+                f"got rows={self.rows}, cols={self.cols}"
             )
 
-        if self.rows * self.cols > 16:
+        if self.num_images > MAX_RECOMMENDED_CELLS:
             logger.warning(
-                f"Grid size {self.rows}x{self.cols} ({self.rows * self.cols} cells) exceeds 16 cells. "
+                f"Grid size {self.rows}x{self.cols} ({self.num_images} cells) "
+                f"exceeds {MAX_RECOMMENDED_CELLS} cells. "
                 "This may result in poor image quality or generation failures."
             )
 
         _validate_aspect(self.aspect_ratio, is_pro=True)
-
-        if self.image_size not in ["1K", "2K", "4K"]:
-            raise ValueError(
-                f"image_size must be one of '1K', '2K', or '4K', got {self.image_size}"
-            )
+        _validate_image_size(self.image_size)
 
     @property
     def num_images(self) -> int:
@@ -62,24 +66,18 @@ class Grid:
         return self.rows * self.cols
 
     @property
-    def grid_resolution(self) -> Tuple[int, int]:
+    def grid_resolution(self) -> tuple[int, int]:
         """Total resolution of the full grid image (all cells combined).
 
         Returns:
             Tuple of (width, height) in pixels for the complete grid
         """
-        base_resolution = VALID_ASPECTS_PRO[self.aspect_ratio]
-
-        # Scale based on image_size
-        if self.image_size == "1K":
-            return base_resolution
-        elif self.image_size == "2K":
-            return (base_resolution[0] * 2, base_resolution[1] * 2)
-        else:  # "4K"
-            return (base_resolution[0] * 4, base_resolution[1] * 4)
+        base_width, base_height = VALID_ASPECTS_PRO[self.aspect_ratio]
+        scale = IMAGE_SIZE_SCALES[self.image_size]
+        return (base_width * scale, base_height * scale)
 
     @property
-    def output_resolution(self) -> Tuple[int, int]:
+    def output_resolution(self) -> tuple[int, int]:
         """Output resolution for each individual image in the grid.
 
         This is the resolution of each cell in the grid, not the total grid size.
@@ -93,12 +91,13 @@ class Grid:
     def __repr__(self) -> str:
         """Return string representation of the Grid."""
         return (
-            f"Grid(rows={self.rows}, cols={self.cols}, aspect_ratio='{self.aspect_ratio}', "
-            f"image_size='{self.image_size}', num_images={self.num_images}, "
+            f"Grid(rows={self.rows}, cols={self.cols}, "
+            f"aspect_ratio='{self.aspect_ratio}', image_size='{self.image_size}', "
+            f"num_images={self.num_images}, "
             f"output_resolution={self.output_resolution})"
         )
 
-    def slice_image(self, img: Image.Image) -> List[Image.Image]:
+    def slice_image(self, img: Image.Image) -> list[Image.Image]:
         """Slice a grid image into individual subimages.
 
         Args:

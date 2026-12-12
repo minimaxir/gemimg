@@ -104,6 +104,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "using the HIGH thinking level.",
     )
     parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="Generate with the Batch API at half the cost, waiting for the job "
+        "to finish (usually within minutes, up to 24 hours).",
+    )
+    parser.add_argument(
         "--system-prompt",
         default=None,
         help="System prompt for the generation (Pro models only).",
@@ -220,24 +226,28 @@ def main() -> None:
     # Parse grid dimensions if provided
     grid = _parse_grid(args, parser) if args.grid else None
 
-    # We call generate with save=False to handle file saving manually.
-    result = gem_img.generate(
-        prompt=args.prompt,
-        imgs=args.input_images,
-        aspect_ratio=args.aspect_ratio,
-        resize_inputs=args.resize_inputs,
-        save=False,
-        temperature=args.temperature,
-        webp=args.webp,
-        n=args.n,
-        store_prompt=args.store_prompt,
-        image_size=args.image_size,
-        system_prompt=args.system_prompt,
-        thinking_level=args.thinking_level,
-        transparent=args.transparent,
-        noslop=args.noslop,
-        grid=grid,
-    )
+    # Generate with save=False to handle file saving manually.
+    options = {
+        "imgs": args.input_images,
+        "aspect_ratio": args.aspect_ratio,
+        "resize_inputs": args.resize_inputs,
+        "save": False,
+        "n": args.n,
+        "image_size": args.image_size,
+        "system_prompt": args.system_prompt,
+        "thinking_level": args.thinking_level,
+        "transparent": args.transparent,
+        "noslop": args.noslop,
+        "grid": grid,
+    }
+    if args.batch:
+        job = gem_img.batch_generate(args.prompt, **options)
+        if job is not None:
+            print(f"Submitted batch job {job.name}")
+        results = job.wait() if job is not None else None
+        result = results[0] if results else None
+    else:
+        result = gem_img.generate(args.prompt, temperature=args.temperature, **options)
 
     if result is None or not result.images:
         logger.error("Failed to generate image.")

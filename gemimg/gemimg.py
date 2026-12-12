@@ -3,13 +3,16 @@
 import functools
 import logging
 import os
+import time
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
+from typing import Any
 
 import httpx2
 import orjson
+import psnek
 from dotenv import dotenv_values, find_dotenv
 from PIL import Image
 
@@ -30,6 +33,7 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+REQUEST_TIMEOUT = 180
 
 NOSLOP_PREAMBLE = """\
 Additionally, you **MUST** avoid **ALL** the following noncomprehensive tells of \
@@ -124,7 +128,7 @@ class GemImg:
             return VALID_ASPECTS_NB3
         return VALID_ASPECTS_PRO if self.is_pro else VALID_ASPECTS_FLASH
 
-    def generate(  # noqa: PLR0912, PLR0913, PLR0917
+    def generate(  # noqa: PLR0913, PLR0917
         self,
         prompt: str | None = None,
         imgs: str | Image.Image | Sequence[str | Image.Image] | None = None,
@@ -178,9 +182,6 @@ class GemImg:
                 Nano Banana 3, if n < 1, or if the aspect ratio, image size, or
                 thinking level is invalid.
         """
-        if not prompt and not imgs:
-            raise ValueError("Either 'prompt' or 'imgs' must be provided")
-
         if temperature is not None:
             warnings.warn(
                 "`temperature` is deprecated and ignored, since Nano Banana 3 "
@@ -188,6 +189,212 @@ class GemImg:
                 FutureWarning,
                 stacklevel=2,
             )
+        if n < 1:
+            raise ValueError("n must be at least 1.")
+
+        payload = self._build_payloads(
+            [prompt],
+            imgs,
+            aspect_ratio,
+            resize_inputs,
+            image_size,
+            system_prompt,
+            grid,
+            thinking_level,
+            transparent,
+            noslop,
+        )[0]
+
+        if save and save_dir:
+            os.makedirs(save_dir, exist_ok=True)
+
+        results = []
+        for _ in range(n):
+            response_data = _decode_json(
+                self._send(
+                    "POST",
+                    f"v1beta/models/{self.model}:generateContent",
+                    json=payload,
+                )
+            )
+            if response_data is None:
+                continue
+            result = _parse_response(
+                response_data,
+                grid,
+                save_dir=save_dir if save else None,
+                file_extension="webp" if webp else "png",
+                stored_prompt=prompt if store_prompt else None,
+            )
+            if result is not None:
+                results.append(result)
+        return _concat_image_gens(results) if results else None
+
+    def batch_generate(  # noqa: PLR0913, PLR0917
+        self,
+        prompts: str | Sequence[str],
+        imgs: str | Image.Image | Sequence[str | Image.Image] | None = None,
+        aspect_ratio: str = "1:1",
+        resize_inputs: bool = True,
+        save: bool = True,
+        save_dir: str = "",
+        webp: bool = False,
+        n: int = 1,
+        store_prompt: bool = False,
+        image_size: str = "2K",
+        system_prompt: str | None = None,
+        grid: Grid | None = None,
+        thinking_level: str = "MEDIUM",
+        transparent: bool = False,
+        noslop: bool = False,
+    ) -> "BatchJob | None":
+        """Submit generations to the Gemini Batch API at half the cost of generate().
+
+        Every prompt is generated n times with the same input images and options,
+        which behave as in generate(). The job runs asynchronously, usually
+        within minutes but up to 24 hours: call `wait()` on the returned job to
+        retrieve the results.
+
+        Args:
+            prompts: Text prompt(s), one or more generations each.
+            imgs: Input image(s) as file paths or PIL Images, shared by every
+                prompt.
+            aspect_ratio: Aspect ratio of the output images (e.g., "16:9").
+            resize_inputs: Whether to downscale input images before upload.
+            save: Whether to save the generated images to disk.
+            save_dir: Directory to save images in.
+            webp: Save as WEBP instead of PNG.
+            n: Number of generations to run for each prompt.
+            store_prompt: Whether to store the prompt in PNG metadata.
+            image_size: Output image size, "1K", "2K", or "4K" (Pro models only).
+            system_prompt: System prompt (Pro models only).
+            grid: Grid layout to generate and slice (Pro models only). Overrides
+                `aspect_ratio` and `image_size`.
+            thinking_level: Thinking level, "MINIMAL", "MEDIUM", or "HIGH"
+                (Pro models only).
+            transparent: Generate PNGs with a transparent background (Nano
+                Banana 3 only).
+            noslop: Append instructions to avoid common tells of AI-generated
+                images to the prompts, and use the "HIGH" thinking level.
+
+        Returns:
+            The submitted job, or None if its submission failed.
+
+        Raises:
+            ValueError: If prompts is empty, if a prompt is empty and no imgs are
+                given, or for any invalid option generate() would reject.
+
+        Example:
+            >>> job = GemImg().batch_generate(["A red cube.", "A blue sphere."])
+            >>> gens = job.wait()  # [ImageGen(...), ImageGen(...)]
+        """
+        if n < 1:
+            raise ValueError("n must be at least 1.")
+        if isinstance(prompts, str):
+            prompts = [prompts]
+
+        requests = [
+            orjson.dumps(payload)
+            for payload in self._build_payloads(
+                prompts,
+                imgs,
+                aspect_ratio,
+                resize_inputs,
+                image_size,
+                system_prompt,
+                grid,
+                thinking_level,
+                transparent,
+                noslop,
+            )
+        ]
+        # Keys are "{prompt index}-{generation index}", so results can be grouped
+        # by prompt from the responses alone, including for resumed jobs
+        jsonl = b"\n".join(
+            b'{"key":"%d-%d","request":%b}' % (prompt_idx, gen_idx, request)
+            for prompt_idx, request in enumerate(requests)
+            for gen_idx in range(n)
+        )
+
+        uploaded = _decode_json(
+            self._send(
+                "POST",
+                "upload/v1beta/files",
+                content=jsonl,
+                headers={
+                    "Content-Type": "application/jsonl",
+                    "X-Goog-Upload-Protocol": "raw",
+                },
+            )
+        )
+        if uploaded is None:
+            return None
+        operation = _decode_json(
+            self._send(
+                "POST",
+                f"v1beta/models/{self.model}:batchGenerateContent",
+                json={
+                    "batch": {
+                        "display_name": "gemimg",
+                        "input_config": {"file_name": uploaded["file"]["name"]},
+                    }
+                },
+            )
+        )
+        if operation is None:
+            return None
+        return BatchJob(
+            name=operation["name"],
+            gemimg=self,
+            grid=grid,
+            save=save,
+            save_dir=save_dir,
+            webp=webp,
+            stored_prompts=list(prompts) if store_prompt else None,
+        )
+
+    def _build_payloads(  # noqa: PLR0913, PLR0917
+        self,
+        prompts: Sequence[str | None],
+        imgs: str | Image.Image | Sequence[str | Image.Image] | None,
+        aspect_ratio: str,
+        resize_inputs: bool,
+        image_size: str,
+        system_prompt: str | None,
+        grid: Grid | None,
+        thinking_level: str,
+        transparent: bool,
+        noslop: bool,
+    ) -> list[dict[str, object]]:
+        """Build one generateContent request body per prompt.
+
+        The bodies share the same input images and generation options, which are
+        encoded once.
+
+        Args:
+            prompts: Text prompts, one request body each.
+            imgs: Input image(s) as file paths or PIL Images.
+            aspect_ratio: Aspect ratio of the output image.
+            resize_inputs: Whether to downscale input images before upload.
+            image_size: Output image size (Pro models only).
+            system_prompt: System prompt (Pro models only).
+            grid: Grid layout overriding `aspect_ratio` and `image_size`.
+            thinking_level: Thinking level (Pro models only).
+            transparent: Whether to request a transparent background.
+            noslop: Whether to append the anti-slop instructions to each prompt
+                and use the "HIGH" thinking level.
+
+        Returns:
+            The request bodies, in prompt order.
+
+        Raises:
+            ValueError: If there are no prompts, if a prompt is empty and no imgs
+                are given, if a grid is used with a non-Pro model, if transparent
+                is used with a model other than Nano Banana 3, or if the aspect
+                ratio, image size, or thinking level is invalid.
+        """
+        if not prompts or (not imgs and not all(prompts)):
+            raise ValueError("Either 'prompt' or 'imgs' must be provided")
 
         # If grid is provided, use its aspect_ratio and image_size
         if grid is not None:
@@ -195,24 +402,17 @@ class GemImg:
                 raise ValueError("Grid generation requires a Pro model")
             aspect_ratio = grid.aspect_ratio
             image_size = grid.image_size
-
-        if n < 1:
-            raise ValueError("n must be at least 1.")
         if transparent and not self.is_nb3:
             raise ValueError("Transparent backgrounds require a Nano Banana 3 model")
 
-        # Ensure imgs is a list
         if isinstance(imgs, str | Image.Image):
             imgs = [imgs]
-        parts: list[Mapping[str, object]] = [
+        img_parts: list[Mapping[str, object]] = [
             img_b64_part(img_to_b64(img, resize_inputs)) for img in imgs or []
         ]
-        prompt_text = prompt.strip() if prompt else ""
+        noslop_suffix = f"\n\n{_noslop_instructions()}" if noslop else ""
         if noslop:
-            prompt_text = f"{prompt_text}\n\n{_noslop_instructions()}".lstrip()
             thinking_level = "HIGH"
-        if prompt_text:
-            parts.append({"text": prompt_text})
 
         image_config = {
             "aspectRatio": _validate_aspect(aspect_ratio, self.valid_aspects)
@@ -223,128 +423,167 @@ class GemImg:
             "imageConfig": image_config,
             "responseModalities": ["Image"],
         }
-        payload: dict[str, object] = {
-            "generationConfig": generation_config,
-            "contents": [{"parts": parts}],
-        }
+        base_payload: dict[str, object] = {"generationConfig": generation_config}
         if self.is_pro:
             image_config["imageSize"] = _validate_image_size(image_size)
             generation_config["thinkingConfig"] = {
                 "thinkingLevel": _validate_thinking_level(thinking_level)
             }
             if system_prompt:
-                payload["system_instruction"] = {
+                base_payload["system_instruction"] = {
                     "parts": [{"text": system_prompt.strip()}]
                 }
 
-        if save and save_dir:
-            os.makedirs(save_dir, exist_ok=True)
+        prompt_texts = (
+            f"{prompt.strip() if prompt else ''}{noslop_suffix}".lstrip()
+            for prompt in prompts
+        )
+        return [
+            {
+                **base_payload,
+                "contents": [
+                    {"parts": [*img_parts, {"text": text}] if text else img_parts}
+                ],
+            }
+            for text in prompt_texts
+        ]
 
-        results = []
-        for _ in range(n):
-            result = self._request(
-                payload,
-                grid,
-                save_dir=save_dir if save else None,
-                file_extension="webp" if webp else "png",
-                stored_prompt=prompt if store_prompt else None,
-            )
-            if result is not None:
-                results.append(result)
-        return _concat_image_gens(results) if results else None
-
-    def _request(
+    def _send(
         self,
-        payload: Mapping[str, object],
-        grid: Grid | None,
-        save_dir: str | None,
-        file_extension: str,
-        stored_prompt: str | None,
-    ) -> "ImageGen | None":
-        """Run one generation request and parse, slice, and save its images.
+        method: str,
+        path: str,
+        json: object = None,
+        content: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> httpx2.Response | None:
+        """Send an authenticated request to the Gemini API.
 
         Args:
-            payload: JSON request body for the generateContent endpoint.
-            grid: Grid layout to slice the output image(s) with, if any.
-            save_dir: Directory to save images in, or None to skip saving.
-            file_extension: File extension of saved images ("png" or "webp").
-            stored_prompt: Prompt to store in PNG metadata, or None.
+            method: HTTP method.
+            path: URL path relative to the base URL (e.g., "v1beta/batches/abc").
+            json: JSON request body, if any.
+            content: Raw request body, if any.
+            headers: Extra request headers.
 
         Returns:
-            The generation result, or None if the request or generation failed.
+            The response, or None if the request could not be sent.
         """
-        headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
-        api_url = f"{self.base_url}/v1beta/models/{self.model}:generateContent"
-
         try:
-            response = self.client.post(
-                api_url, json=payload, headers=headers, timeout=180
+            return self.client.request(
+                method,
+                f"{self.base_url}/{path}",
+                json=json,
+                content=content,
+                headers={"x-goog-api-key": self.api_key, **(headers or {})},
+                timeout=REQUEST_TIMEOUT,
             )
         except httpx2.TransportError as e:
             logger.error(f"Request failed: {e!r}")
             return None
 
-        try:
-            response_data = orjson.loads(response.content)
-        except orjson.JSONDecodeError:
-            logger.error(f"HTTP {response.status_code}: response is not valid JSON.")
-            return None
 
-        if err := response_data.get("error"):
-            logger.error(f"API Response Error: {err['code']} — {err['message']}")
-            return None
+def _log_api_error(err: Mapping[str, object]) -> None:
+    """Log an error object returned by the Gemini API.
 
-        # Check for prohibited content
-        candidate = response_data["candidates"][0]
-        finish_reason = candidate.get("finishReason")
-        if finish_reason in {"PROHIBITED_CONTENT", "NO_IMAGE"}:
-            logger.error(f"Image was not generated due to {finish_reason}.")
-            return None
+    Args:
+        err: The error object, with "code" and "message" fields.
+    """
+    logger.error(f"API Response Error: {err.get('code')} — {err.get('message')}")
 
-        if "content" not in candidate:
-            logger.error("No image is present in the response.")
-            return None
 
-        images = [
-            b64_to_img(part["inlineData"]["data"])
-            for part in candidate["content"]["parts"]
-            if "inlineData" in part and not part.get("thought")
-        ]
+def _decode_json(response: httpx2.Response | None) -> dict[str, Any] | None:
+    """Parse a Gemini API JSON response, logging the error of a failed request.
 
-        # If grid is provided, slice the generated image(s) into subimages
-        subimages = (
-            [sliced for img in images for sliced in grid.slice_image(img)]
-            if grid is not None
-            else []
-        )
+    Args:
+        response: The response, or None if the request could not be sent.
 
-        image_paths: list[str] = []
-        subimage_paths: list[str] = []
-        if save_dir is not None:
-            response_id = response_data["responseId"]
-            if grid is None or grid.save_original_image:
-                image_paths = save_images_batch(
-                    images, response_id, save_dir, file_extension, stored_prompt
-                )
-            if grid is not None:
-                subimage_paths = save_images_batch(
-                    subimages, response_id, save_dir, file_extension, stored_prompt
-                )
+    Returns:
+        The parsed response body, or None if the request failed.
+    """
+    if response is None:
+        return None
+    try:
+        response_data: dict[str, Any] = orjson.loads(response.content)
+    except orjson.JSONDecodeError:
+        logger.error(f"HTTP {response.status_code}: response is not valid JSON.")
+        return None
+    # Finished batch operations can carry an "error" with a successful status
+    if not response.is_success:
+        _log_api_error(response_data.get("error") or {"code": response.status_code})
+        return None
+    return response_data
 
-        usage_metadata = response_data["usageMetadata"]
-        return ImageGen(
-            images=images,
-            image_paths=image_paths,
-            usages=[
-                Usage(
-                    prompt_tokens=usage_metadata.get("promptTokenCount", -1),
-                    completion_tokens=usage_metadata.get("candidatesTokenCount", -1),
-                    thinking_tokens=usage_metadata.get("thoughtsTokenCount", 0),
-                )
-            ],
-            subimages=subimages,
-            subimage_paths=subimage_paths,
-        )
+
+def _parse_response(
+    response_data: Mapping[str, Any],
+    grid: Grid | None,
+    save_dir: str | None,
+    file_extension: str,
+    stored_prompt: str | None,
+) -> "ImageGen | None":
+    """Parse, slice, and save the images of one generateContent response.
+
+    Args:
+        response_data: Parsed response body of the generateContent endpoint.
+        grid: Grid layout to slice the output image(s) with, if any.
+        save_dir: Directory to save images in, or None to skip saving.
+        file_extension: File extension of saved images ("png" or "webp").
+        stored_prompt: Prompt to store in PNG metadata, or None.
+
+    Returns:
+        The generation result, or None if no image was generated.
+    """
+    # Check for prohibited content
+    candidate = response_data["candidates"][0]
+    finish_reason = candidate.get("finishReason")
+    if finish_reason in {"PROHIBITED_CONTENT", "NO_IMAGE"}:
+        logger.error(f"Image was not generated due to {finish_reason}.")
+        return None
+
+    if "content" not in candidate:
+        logger.error("No image is present in the response.")
+        return None
+
+    images = [
+        b64_to_img(part["inlineData"]["data"])
+        for part in candidate["content"]["parts"]
+        if "inlineData" in part and not part.get("thought")
+    ]
+
+    # If grid is provided, slice the generated image(s) into subimages
+    subimages = (
+        [sliced for img in images for sliced in grid.slice_image(img)]
+        if grid is not None
+        else []
+    )
+
+    image_paths: list[str] = []
+    subimage_paths: list[str] = []
+    if save_dir is not None:
+        response_id = response_data["responseId"]
+        if grid is None or grid.save_original_image:
+            image_paths = save_images_batch(
+                images, response_id, save_dir, file_extension, stored_prompt
+            )
+        if grid is not None:
+            subimage_paths = save_images_batch(
+                subimages, response_id, save_dir, file_extension, stored_prompt
+            )
+
+    usage_metadata = response_data["usageMetadata"]
+    return ImageGen(
+        images=images,
+        image_paths=image_paths,
+        usages=[
+            Usage(
+                prompt_tokens=usage_metadata.get("promptTokenCount", -1),
+                completion_tokens=usage_metadata.get("candidatesTokenCount", -1),
+                thinking_tokens=usage_metadata.get("thoughtsTokenCount", 0),
+            )
+        ],
+        subimages=subimages,
+        subimage_paths=subimage_paths,
+    )
 
 
 @dataclass
@@ -445,3 +684,160 @@ def _concat_image_gens(gens: Sequence[ImageGen]) -> ImageGen:
         subimages=[img for gen in gens for img in gen.subimages],
         subimage_paths=[path for gen in gens for path in gen.subimage_paths],
     )
+
+
+def _batch_state(operation: Mapping[str, Any]) -> str:
+    """Read the state of a batch job from its operation.
+
+    Args:
+        operation: Parsed batch operation from the Gemini API.
+
+    Returns:
+        The state without its "BATCH_STATE_" prefix (e.g., "RUNNING").
+    """
+    state: str = operation["metadata"]["state"]
+    return state.removeprefix("BATCH_STATE_")
+
+
+@dataclass
+class BatchJob:
+    """An image generation job running on the Gemini Batch API.
+
+    Jobs are created by `GemImg.batch_generate()`. To resume a job from another
+    session, create it from its name with the same output options, e.g.
+    `BatchJob("batches/abc123", GemImg(), save_dir="imgs")`.
+
+    Attributes:
+        name: Name of the job on the Gemini API (e.g., "batches/abc123").
+        gemimg: Client used to poll the job and download its results.
+        grid: Grid layout to slice the output images with, if any.
+        save: Whether to save the generated images to disk.
+        save_dir: Directory to save images in.
+        webp: Save as WEBP instead of PNG.
+        stored_prompts: Prompts to store in PNG metadata, in prompt order, or
+            None to store none.
+    """
+
+    name: str
+    gemimg: GemImg = field(repr=False)
+    grid: Grid | None = None
+    save: bool = True
+    save_dir: str = ""
+    webp: bool = False
+    stored_prompts: Sequence[str] | None = field(default=None, repr=False)
+
+    def status(self) -> str | None:
+        """Fetch the state of the job.
+
+        Returns:
+            "PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", or "EXPIRED",
+            or None if the job could not be fetched.
+        """
+        operation = self._fetch()
+        return None if operation is None else _batch_state(operation)
+
+    def cancel(self) -> bool:
+        """Cancel the job, keeping no results of generations that finished.
+
+        Returns:
+            Whether the job was cancelled.
+        """
+        response = self.gemimg._send("POST", f"v1beta/{self.name}:cancel")
+        return _decode_json(response) is not None
+
+    def wait(self, poll_interval: float = 30) -> list[ImageGen | None] | None:
+        """Wait for the job to finish, then parse, slice, and save its images.
+
+        If the wait is interrupted, the job keeps running and `wait()` can be
+        called again.
+
+        Args:
+            poll_interval: Seconds between checks of the job's progress.
+
+        Returns:
+            One result per prompt, in prompt order, combining that prompt's
+            successful generations (None if all failed), or None if the job did
+            not succeed or could not be fetched.
+        """
+        operation = self._fetch()
+        if operation is None:
+            return None
+        batch_stats = operation["metadata"]["batchStats"]
+        with psnek.Bar(
+            total=int(batch_stats["requestCount"]), desc="Batch generating images"
+        ) as bar:
+            while True:
+                finished = int(batch_stats.get("successfulRequestCount", 0)) + int(
+                    batch_stats.get("failedRequestCount", 0)
+                )
+                bar.update(finished - bar.n)
+                bar.status(state=_batch_state(operation))
+                if operation.get("done"):
+                    break
+                time.sleep(poll_interval)
+                if (operation := self._fetch()) is None:
+                    return None
+                batch_stats = operation["metadata"]["batchStats"]
+
+        if (state := _batch_state(operation)) != "SUCCEEDED":
+            logger.error(f"Batch job {self.name} ended with state {state}.")
+            return None
+        response = self.gemimg._send(
+            "GET",
+            f"download/v1beta/{operation['response']['responsesFile']}:download"
+            "?alt=media",
+        )
+        if response is None:
+            return None
+        if not response.is_success:
+            logger.error(f"HTTP {response.status_code}: batch results not downloaded.")
+            return None
+
+        save_dir = self.save_dir if self.save else None
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
+        file_extension = "webp" if self.webp else "png"
+
+        def parse_line(line: bytes) -> tuple[int, ImageGen | None]:
+            """Parse one line of the results file.
+
+            Args:
+                line: JSON line with the request key and its response or error.
+
+            Returns:
+                The prompt index of the request, and its result or None.
+            """
+            line_data = orjson.loads(line)
+            prompt_idx = int(line_data["key"].partition("-")[0])
+            if err := line_data.get("error"):
+                _log_api_error(err)
+                return prompt_idx, None
+            stored_prompt = (
+                self.stored_prompts[prompt_idx] if self.stored_prompts else None
+            )
+            return prompt_idx, _parse_response(
+                line_data["response"],
+                self.grid,
+                save_dir,
+                file_extension,
+                stored_prompt,
+            )
+
+        parsed = psnek.pmap(
+            parse_line, response.content.splitlines(), "Decoding batch images"
+        )
+        gens_by_prompt: list[list[ImageGen]] = [
+            [] for _ in range(1 + max((idx for idx, _ in parsed), default=-1))
+        ]
+        for prompt_idx, gen in parsed:
+            if gen is not None:
+                gens_by_prompt[prompt_idx].append(gen)
+        return [_concat_image_gens(gens) if gens else None for gens in gens_by_prompt]
+
+    def _fetch(self) -> dict[str, Any] | None:
+        """Fetch the operation of the job.
+
+        Returns:
+            The parsed operation, or None if it could not be fetched.
+        """
+        return _decode_json(self.gemimg._send("GET", f"v1beta/{self.name}"))

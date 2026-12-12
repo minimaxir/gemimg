@@ -23,6 +23,7 @@ dependencies = [
     "python-dotenv>=1.1.1",
     "orjson>=3.11.3",
     "Pillow>=11.3.0",
+    "psnek>=0.1.0",
 ]
 
 [project.urls]

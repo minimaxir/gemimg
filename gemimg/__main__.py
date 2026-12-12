@@ -11,7 +11,7 @@ from PIL import Image
 
 from .gemimg import DEFAULT_BASE_URL, GemImg
 from .grid import Grid
-from .utils import save_image
+from .utils import THINKING_LEVELS, save_image
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "Defaults to the GEMINI_API_KEY environment variable.",
     )
     parser.add_argument(
-        "--model", default="gemini-2.5-flash-image", help="The model to use."
+        "--model", default="gemini-nano-banana-3", help="The model to use."
     )
     parser.add_argument(
         "--base-url",
@@ -66,7 +66,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir", default="", help="Directory to save the generated images."
     )
     parser.add_argument(
-        "--temperature", type=float, default=1.0, help="Generation temperature."
+        "--temperature",
+        type=float,
+        default=None,
+        help="Deprecated and ignored: Nano Banana 3 does not accept it.",
     )
     parser.add_argument(
         "--webp", action="store_true", help="Save as WEBP instead of PNG."
@@ -81,6 +84,24 @@ def _build_parser() -> argparse.ArgumentParser:
         "--image-size",
         default="2K",
         help="Image size for the generation (Pro models only).",
+    )
+    parser.add_argument(
+        "--thinking-level",
+        type=str.upper,
+        choices=THINKING_LEVELS,
+        default="MEDIUM",
+        help="Thinking level for the generation (Pro models only).",
+    )
+    parser.add_argument(
+        "--transparent",
+        action="store_true",
+        help="Generate a transparent background (Nano Banana 3 only).",
+    )
+    parser.add_argument(
+        "--noslop",
+        action="store_true",
+        help="Instruct the model to avoid common tells of AI-generated images, "
+        "using the HIGH thinking level.",
     )
     parser.add_argument(
         "--system-prompt",
@@ -212,6 +233,9 @@ def main() -> None:
         store_prompt=args.store_prompt,
         image_size=args.image_size,
         system_prompt=args.system_prompt,
+        thinking_level=args.thinking_level,
+        transparent=args.transparent,
+        noslop=args.noslop,
         grid=grid,
     )
 

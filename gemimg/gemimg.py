@@ -1,9 +1,12 @@
 """Client for generating and editing images with Gemini image models."""
 
+import functools
 import logging
 import os
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
 
 import httpx2
 import orjson
@@ -12,8 +15,12 @@ from PIL import Image
 
 from .grid import Grid
 from .utils import (
+    VALID_ASPECTS_FLASH,
+    VALID_ASPECTS_NB3,
+    VALID_ASPECTS_PRO,
     _validate_aspect,
     _validate_image_size,
+    _validate_thinking_level,
     b64_to_img,
     img_b64_part,
     img_to_b64,
@@ -23,6 +30,39 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+
+NOSLOP_PREAMBLE = """\
+Additionally, you **MUST** avoid **ALL** the following noncomprehensive tells of \
+AI Slop, and you are **EXPRESSLY FORBIDDEN** from returning images containing AI \
+slop to the user. The request above always takes precedence over these rules.
+
+The most important rules, which you **MUST** verify before returning the image:
+
+1. Render no text except the text the request supplies, spelled exactly. Add no \
+subtitles, taglines, captions, labels, menus, or signs the request did not ask \
+for. Anything else that would carry writing is blank, out of frame, or too soft \
+to read.
+2. Never invent numbers, data, statistics, or sources.
+3. Every light has a source in the scene, every object could be built and used, \
+and every person has correct anatomy.
+4. Show the actual subject plainly instead of a generic cliche of it.
+
+---
+
+"""
+
+
+@functools.cache
+def _noslop_instructions() -> str:
+    """Build the anti-slop instructions appended to prompts, reading them once.
+
+    Returns:
+        The preamble followed by the packaged AI slop smells document.
+    """
+    smells = (
+        resources.files(__package__) / "prompts" / "IMAGE_AI_SLOP_SMELLS.md"
+    ).read_text(encoding="utf-8")
+    return f"{NOSLOP_PREAMBLE}{smells}"
 
 
 def _load_api_key() -> str:
@@ -52,7 +92,7 @@ class GemImg:
 
     api_key: str = field(default_factory=_load_api_key, repr=False)
     client: httpx2.Client = field(default_factory=httpx2.Client, repr=False)
-    model: str = "gemini-2.5-flash-image"
+    model: str = "gemini-nano-banana-3"
     base_url: str = field(default=DEFAULT_BASE_URL, repr=False)
 
     def __post_init__(self) -> None:
@@ -68,11 +108,23 @@ class GemImg:
             )
 
     @property
-    def is_pro(self) -> bool:
-        """Check if the model is a pro variant."""
-        return "-pro" in self.model
+    def is_nb3(self) -> bool:
+        """Check if the model is a Nano Banana 3 variant."""
+        return "nano-banana-3" in self.model
 
-    def generate(  # noqa: PLR0913, PLR0917
+    @property
+    def is_pro(self) -> bool:
+        """Check if the model supports image sizes, system prompts, and grids."""
+        return "-pro" in self.model or self.is_nb3
+
+    @property
+    def valid_aspects(self) -> Mapping[str, object]:
+        """The aspect ratio table of the model, keyed by aspect ratio."""
+        if self.is_nb3:
+            return VALID_ASPECTS_NB3
+        return VALID_ASPECTS_PRO if self.is_pro else VALID_ASPECTS_FLASH
+
+    def generate(  # noqa: PLR0912, PLR0913, PLR0917
         self,
         prompt: str | None = None,
         imgs: str | Image.Image | Sequence[str | Image.Image] | None = None,
@@ -80,13 +132,16 @@ class GemImg:
         resize_inputs: bool = True,
         save: bool = True,
         save_dir: str = "",
-        temperature: float = 1.0,
+        temperature: float | None = None,
         webp: bool = False,
         n: int = 1,
         store_prompt: bool = False,
         image_size: str = "2K",
         system_prompt: str | None = None,
         grid: Grid | None = None,
+        thinking_level: str = "MEDIUM",
+        transparent: bool = False,
+        noslop: bool = False,
     ) -> "ImageGen | None":
         """Generate or edit images from a text prompt and/or input images.
 
@@ -97,7 +152,8 @@ class GemImg:
             resize_inputs: Whether to downscale input images before upload.
             save: Whether to save the generated images to disk.
             save_dir: Directory to save images in.
-            temperature: Sampling temperature.
+            temperature: Deprecated and ignored: Nano Banana 3 does not accept
+                sampling parameters.
             webp: Save as WEBP instead of PNG.
             n: Number of generations to run with the same inputs.
             store_prompt: Whether to store the prompt in PNG metadata.
@@ -105,6 +161,12 @@ class GemImg:
             system_prompt: System prompt (Pro models only).
             grid: Grid layout to generate and slice (Pro models only). Overrides
                 `aspect_ratio` and `image_size`.
+            thinking_level: Thinking level, "MINIMAL", "MEDIUM", or "HIGH"
+                (Pro models only).
+            transparent: Generate a PNG with a transparent background (Nano
+                Banana 3 only).
+            noslop: Append instructions to avoid common tells of AI-generated
+                images to the prompt, and use the "HIGH" thinking level.
 
         Returns:
             The combined results of all successful generations, or None if every
@@ -112,11 +174,20 @@ class GemImg:
 
         Raises:
             ValueError: If neither prompt nor imgs is given, if a grid is used with
-                a non-Pro model, if n < 1, if n > 1 at temperature 0, or if the
-                aspect ratio or image size is invalid.
+                a non-Pro model, if transparent is used with a model other than
+                Nano Banana 3, if n < 1, or if the aspect ratio, image size, or
+                thinking level is invalid.
         """
         if not prompt and not imgs:
             raise ValueError("Either 'prompt' or 'imgs' must be provided")
+
+        if temperature is not None:
+            warnings.warn(
+                "`temperature` is deprecated and ignored, since Nano Banana 3 "
+                "does not accept it. It will be removed in a future release.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         # If grid is provided, use its aspect_ratio and image_size
         if grid is not None:
@@ -127,10 +198,8 @@ class GemImg:
 
         if n < 1:
             raise ValueError("n must be at least 1.")
-        if n > 1 and temperature == 0:
-            raise ValueError(
-                "Generating multiple images at temperature = 0.0 is redundant."
-            )
+        if transparent and not self.is_nb3:
+            raise ValueError("Transparent backgrounds require a Nano Banana 3 model")
 
         # Ensure imgs is a list
         if isinstance(imgs, str | Image.Image):
@@ -138,20 +207,31 @@ class GemImg:
         parts: list[Mapping[str, object]] = [
             img_b64_part(img_to_b64(img, resize_inputs)) for img in imgs or []
         ]
-        if prompt:
-            parts.append({"text": prompt.strip()})
+        prompt_text = prompt.strip() if prompt else ""
+        if noslop:
+            prompt_text = f"{prompt_text}\n\n{_noslop_instructions()}".lstrip()
+            thinking_level = "HIGH"
+        if prompt_text:
+            parts.append({"text": prompt_text})
 
-        image_config = {"aspectRatio": _validate_aspect(aspect_ratio, self.is_pro)}
+        image_config = {
+            "aspectRatio": _validate_aspect(aspect_ratio, self.valid_aspects)
+        }
+        if transparent:
+            image_config["background"] = "TRANSPARENT"
+        generation_config: dict[str, object] = {
+            "imageConfig": image_config,
+            "responseModalities": ["Image"],
+        }
         payload: dict[str, object] = {
-            "generationConfig": {
-                "temperature": temperature,
-                "imageConfig": image_config,
-                "responseModalities": ["Image"],
-            },
+            "generationConfig": generation_config,
             "contents": [{"parts": parts}],
         }
         if self.is_pro:
             image_config["imageSize"] = _validate_image_size(image_size)
+            generation_config["thinkingConfig"] = {
+                "thinkingLevel": _validate_thinking_level(thinking_level)
+            }
             if system_prompt:
                 payload["system_instruction"] = {
                     "parts": [{"text": system_prompt.strip()}]
@@ -228,7 +308,7 @@ class GemImg:
         images = [
             b64_to_img(part["inlineData"]["data"])
             for part in candidate["content"]["parts"]
-            if "inlineData" in part
+            if "inlineData" in part and not part.get("thought")
         ]
 
         # If grid is provided, slice the generated image(s) into subimages
@@ -259,6 +339,7 @@ class GemImg:
                 Usage(
                     prompt_tokens=usage_metadata.get("promptTokenCount", -1),
                     completion_tokens=usage_metadata.get("candidatesTokenCount", -1),
+                    thinking_tokens=usage_metadata.get("thoughtsTokenCount", 0),
                 )
             ],
             subimages=subimages,
@@ -272,16 +353,18 @@ class Usage:
 
     Attributes:
         prompt_tokens: Number of input tokens.
-        completion_tokens: Number of output tokens.
+        completion_tokens: Number of output tokens, excluding thinking.
+        thinking_tokens: Number of thinking tokens, 0 for models that do not think.
     """
 
     prompt_tokens: int
     completion_tokens: int
+    thinking_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
-        """Total number of input and output tokens."""
-        return self.prompt_tokens + self.completion_tokens
+        """Total number of input, output, and thinking tokens."""
+        return self.prompt_tokens + self.completion_tokens + self.thinking_tokens
 
 
 @dataclass

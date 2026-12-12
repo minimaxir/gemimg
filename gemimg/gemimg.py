@@ -514,6 +514,43 @@ def _decode_json(response: httpx2.Response | None) -> dict[str, Any] | None:
     return response_data
 
 
+def _no_image_reason(response_data: Mapping[str, Any]) -> str:
+    """Explain why a generateContent response contains no image.
+
+    Args:
+        response_data: Parsed response body of the generateContent endpoint.
+
+    Returns:
+        The prompt's block reason or the candidate's finish reason, followed by
+        the finish message, any text the model returned instead of an image, and
+        any blocked safety categories, separated by semicolons.
+
+    Example:
+        >>> _no_image_reason({"promptFeedback": {"blockReason": "OTHER"}})
+        'prompt blocked: OTHER'
+    """
+    source: Mapping[str, Any]
+    if candidates := response_data.get("candidates"):
+        source = candidates[0]
+        details = [source.get("finishReason", "no finish reason given")]
+        if message := source.get("finishMessage"):
+            details.append(message)
+        details += [
+            f"model response: {part['text'].strip()}"
+            for part in source.get("content", {}).get("parts", [])
+            if part.get("text") and not part.get("thought")
+        ]
+    else:
+        source = response_data.get("promptFeedback", {})
+        details = [f"prompt blocked: {source.get('blockReason', 'no reason given')}"]
+    details += [
+        f"blocked category: {rating['category']}"
+        for rating in source.get("safetyRatings", [])
+        if rating.get("blocked")
+    ]
+    return "; ".join(details)
+
+
 def _parse_response(
     response_data: Mapping[str, Any],
     grid: Grid | None,
@@ -533,22 +570,18 @@ def _parse_response(
     Returns:
         The generation result, or None if no image was generated.
     """
-    # Check for prohibited content
-    candidate = response_data["candidates"][0]
-    finish_reason = candidate.get("finishReason")
-    if finish_reason in {"PROHIBITED_CONTENT", "NO_IMAGE"}:
-        logger.error(f"Image was not generated due to {finish_reason}.")
-        return None
-
-    if "content" not in candidate:
-        logger.error("No image is present in the response.")
-        return None
-
+    # A blocked prompt has no candidates, and a candidate without an image may
+    # omit "content" or return it without "parts"
+    candidates = response_data.get("candidates")
+    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
     images = [
         b64_to_img(part["inlineData"]["data"])
-        for part in candidate["content"]["parts"]
+        for part in parts
         if "inlineData" in part and not part.get("thought")
     ]
+    if not images:
+        logger.error(f"No image was generated ({_no_image_reason(response_data)}).")
+        return None
 
     # If grid is provided, slice the generated image(s) into subimages
     subimages = (

@@ -1,6 +1,6 @@
 # gemimg
 
-gemimg is a lightweight Python package for easily interfacing with Google's [Gemini API](https://ai.google.dev) and the [Nano Banana model](https://deepmind.google/models/gemini/image/) (a.k.a. Gemini 2.5 Flash Image) and Nano Banana Pro with robust features. This tool allows for:
+gemimg is a lightweight Python package for easily interfacing with Google's [Gemini API](https://ai.google.dev) and the [Nano Banana models](https://deepmind.google/models/gemini/image/) (Nano Banana 3 by default, plus Nano Banana Pro and the original Gemini 2.5 Flash Image) with robust features. This tool allows for:
 
 - Create images in many aspect ratios with only a few lines of code!
 - Minimal dependencies, and does not use Google's Client SDK.
@@ -35,7 +35,7 @@ g = GemImg(api_key="AI...")
 
 You can also pass the API key by storing it in an `.env` file with a `GEMINI_API_KEY` field in the working directory (recommended), or by setting the environment variable of `GEMINI_API_KEY` directly to the API key.
 
-If you want to generate from Nano Banana Pro, you can specify the `model`:
+gemimg uses Nano Banana 3 by default. If you want to generate from Nano Banana Pro, you can specify the `model`:
 
 ```py3
 from gemimg import GemImg
@@ -49,7 +49,7 @@ Now, you can generate images with a simple text prompt!
 gen = g.generate("A kitten with prominent purple-and-green fur.")
 ```
 
-![](/docs/notebooks/gens/JP28aM2cFOODqtsPi7_J8A0@0.5x.webp)
+![](/docs/notebooks/gens/kitten_purple_green@0.25x.webp)
 
 The generated image is stored as a `PIL.Image` object and can be retrieved with `gen.image` for passing again to Nano Banana for further edits. By default, `generate()` also automatically saves the generated image as a PNG file in the current working directory. You can save a WEBP instead by specifying `webp=True`, change the save directory by specifying `save_dir`, or disable the saving behavior with `save=False`.
 
@@ -63,7 +63,7 @@ Create an image of a three-dimensional pancake in the shape of a skull, garnishe
 gen = g.generate(prompt)
 ```
 
-![](/docs/notebooks/gens/7fm8aJD0Lp6ymtkPpqvn0QU@0.5x.webp)
+![](/docs/notebooks/gens/_toZa7eTBfbSjdoPlOjk2Qk@0.25x.webp)
 
 Nano Banana allows you to make highly-targeted edits to images. With gemimg, you can pass along the image you just generated very easily for editing.
 
@@ -80,7 +80,7 @@ Make ALL of the following edits to the image:
 gen_edit = g.generate(edit_prompt, gen.image)
 ```
 
-![](/docs/notebooks/gens/Yfu8aIfpHufVz7IP4_WEsAc@0.5x.webp)
+![](/docs/notebooks/gens/FtsZa4mpI-ao_uMP0oa2SQ@0.25x.webp)
 
 You may have noticed from the previous example that the prompt input is a Markdown dashed list. As a model based off of Gemini's text encoder, Nano Banana is extremely responsive to Markdown formatting compared to older text encoders used in traditional image generation models, and you can prompt engineer highly nuanced subject and compositional requirements, and Nano Banana follows them with very high accuracy:
 
@@ -105,7 +105,7 @@ Aspects of the image composition that MUST be followed EXACTLY:
 gen = g.generate(prompt, aspect_ratio="16:9")
 ```
 
-![](docs/notebooks/gens/s57haPv7FsOumtkP1e_mqQM.webp)
+![](docs/notebooks/gens/0NYZa-qRD4XQjdoPusHd8Ac@0.5x.webp)
 
 You can also input two (or more!) images/image paths to do things like combine images or put an object from Image A into Image B without having to train a [LoRA](https://huggingface.co/docs/diffusers/training/lora). For example, here's a mirror selfie of myself, and a fantasy lava pool generated with gemimg that beckons me to claim its power:
 
@@ -121,9 +121,9 @@ The lighting of the person must match that of the second image.
 gen = g.generate(edit_prompt, ["max_woolf.webp", gen_volcano.image])
 ```
 
-![](/docs/notebooks/gens/6HC-aLCQKc3Vz7IP9eeDyAI@0.5x.webp)
+![](/docs/notebooks/gens/TtoZa-HXIvzfjdoPvv2mmQM@0.25x.webp)
 
-You can also guide the generation with an input image, similar to [ControlNet](https://github.com/lllyasviel/ControlNet) implementations. Giving Gemini 2.5 Flash Image this handmade input drawing and prompt:
+You can also guide the generation with an input image, similar to [ControlNet](https://github.com/lllyasviel/ControlNet) implementations. Giving Nano Banana this handmade input drawing and prompt:
 
 ![](docs/files/pose_control_base.png)
 
@@ -140,10 +140,10 @@ Generate an image of characters playing a poker game sitting at a green felt tab
 The image is an award-winning highly-detailed painting, oil on oaken canvas. All characters MUST adhere to the oil on oaken canvas artistic style, even if this varies from their typical styles. All characters must be present individually in the image.
 """
 
-gen = g.generate(prompt, "pose_control_base.png")
+gen = g.generate(prompt, "pose_control_base.png", aspect_ratio="16:9")
 ```
 
-![](docs/notebooks/gens/qEC-aPT-Joahz7IP07Lo4Qw.webp)
+![](docs/notebooks/gens/b9cZa57DK6zF2OMPgbuB4Qc@0.5x.webp)
 
 [Jupyter Notebook which randomizes the character order](docs/notebooks/pose_control.ipynb).
 
@@ -151,12 +151,12 @@ This is just the tip of the iceberg of things you can do with Nano Banana (a blo
 
 ## Grid Generation
 
-One cost-effective way to generate images is to generate multiple images simultaneously within a single generation at a higher resolution. Nano Banana Pro can generate a contiguous grid of images in a single API call without requiring an input image, which gemimg then automatically slices into individual images. This is cheaper than generating images one at a time through the base Nano Banana, and also benefits from the image quality/adherence improvements of Nano Banana Pro. ([Jupyter Notebook](docs/notebooks/grid_generation.ipynb))
+One cost-effective way to generate images is to generate multiple images simultaneously within a single generation at a higher resolution. Nano Banana 3 and Nano Banana Pro can generate a contiguous grid of images in a single API call without requiring an input image, which gemimg then automatically slices into individual images. This is cheaper than generating images one at a time. ([Jupyter Notebook](docs/notebooks/grid_generation.ipynb))
 
 ```py3
 from gemimg import GemImg, Grid
 
-g = GemImg(model="gemini-3-pro-image-preview")
+g = GemImg()
 
 # Create a 2x2 grid configuration
 grid = Grid(rows=2, cols=2, image_size="2K")
@@ -179,12 +179,14 @@ Generate a 2x2 contiguous grid of 4 distinct award-winning images of a pair of c
 - Watercolor
 - Digital Art
 - Pencil Sketch
+
+Do not include any text or labels in the images.
 """
 
 gen = g.generate(prompt, grid=grid)
 ```
 
-![](/docs/notebooks/gens/9sQnabOuMbyeqtsP7_LXEA.webp)
+![](/docs/notebooks/gens/nNwZa6C-G_rnjMcPwfOZ0A0.webp)
 
 The original grid image is stored in `gen.images`, while the sliced subimages are stored in `gen.subimages` and saved individually. For maximum cost efficiency, use a 4x4 grid with 4K resolution to generate 16 Nano-Banana-sized images in a single API call (~$0.015/image):
 
@@ -196,6 +198,27 @@ grid_4x4 = Grid(rows=4, cols=4, image_size="4K")
 ```
 
 Your mileage may vary on overall prompt adherence with these grids, but it's worthwhile for experimentation.
+
+## Avoiding AI Slop
+
+Image models fill everything a prompt leaves open with generic defaults, and the result is what people call AI slop. Setting `noslop=True` appends a [list of common tells of AI-generated images](gemimg/prompts/IMAGE_AI_SLOP_SMELLS.md) to the end of your prompt as things to avoid, and raises the thinking level to `HIGH` so the model more-closely checks its work against that list. Your mileage may vary depending on domain. ([Jupyter Notebook](docs/notebooks/noslop.ipynb))
+
+```py3
+prompt = (
+    "A tote bag design for an eco-friendly, sustainable neighborhood farmers market."
+)
+
+gen = g.generate(prompt)
+gen_noslop = g.generate(prompt, noslop=True)
+```
+
+![](/docs/notebooks/gens/composite_noslop.webp)
+
+Without `noslop` (left), the model invents a market day and a stack of slogans that the prompt never supplied, and returns a product photo of a bag when the prompt asked for a design. With `noslop` (right), the result is the design itself with no text at all. The images change on every run: the invented text appears every time without `noslop`, and the bag photo in about half of runs.
+
+- `noslop` adds about 4,100 input tokens to each generation, plus the extra thinking tokens from the `HIGH` thinking level. (cost-wise this is typically not a huge increase)
+- Explicit instructions in your prompt always take precedence, so you can still ask for a specific style or for specific text.
+- From the command line, use the `--noslop` flag.
 
 ## Command-Line Interface
 

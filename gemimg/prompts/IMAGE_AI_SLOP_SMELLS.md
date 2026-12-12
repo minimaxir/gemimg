@@ -139,6 +139,11 @@ This is a list of those defaults for still images, written for the model generat
 - **Smell:** Floating pastel 3D clay objects, frosted-glass badges, iridescent blobs, flat people with tiny heads and giant limbs. "Vector" logos with wobbly symmetry and gradient swooshes, or the same geometric fox every other startup got.
 - **Instead:** Pick one specific style (palette, line, proportion, medium) that suits the subject and hold to it. Build logos from flat shapes with exact symmetry and even strokes, simple enough to read at 16 px and in one color.
 
+#### Unrequested Mockups
+
+- **Smell:** A logo delivered as a photo of a business card. A poster shown hanging on a brick wall. A tote bag, T-shirt, or mug design delivered as a product photo of the bag, shirt, or mug.
+- **Instead:** A request for a design, logo, pattern, or print is a request for the artwork itself: flat, straight-on, filling the frame, on a plain background. Show it on a physical object only when the prompt asks for a mockup, a photo, or the object itself.
+
 #### Thumbnail & Header Clichés
 
 - **Smell:** The YouTube shock face: a gaping mouth, glowing eyes, red arrows and circles, an explosion behind. The cinematic movie poster for a short tutorial. The "tasteful" essay header: a vintage engraving collage with halftone texture and torn-paper edges.

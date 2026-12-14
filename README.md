@@ -199,6 +199,34 @@ grid_4x4 = Grid(rows=4, cols=4, image_size="4K")
 
 Your mileage may vary on overall prompt adherence with these grids, but it's worthwhile for experimentation.
 
+## Batch Generation
+
+If you don't need your images immediately, the Gemini [Batch API](https://ai.google.dev/gemini-api/docs/batch-api) generates them at **half the cost** of `generate()`. `batch_generate()` takes one or more prompts plus the same parameters as `generate()`, and submits them all as a single batch job. ([Jupyter Notebook](docs/notebooks/batch_generation.ipynb))
+
+```py3
+prompts = [
+    "A kitten with prominent purple-and-green fur.",
+    "A puppy with prominent orange-and-blue fur.",
+    "A duckling with prominent pink-and-yellow fur.",
+]
+
+job = g.batch_generate(prompts, aspect_ratio="16:9", n=2)
+```
+
+Batch jobs run in the background, usually within minutes but sometimes up to 24 hours. `job.wait()` shows a progress bar until the job finishes, then returns one `ImageGen` per prompt in the same order, each holding that prompt's `n` generations (or `None` if they all failed). The images are saved exactly as they are with `generate()`:
+
+```py3
+gens = job.wait()
+gens[0].images  # the 2 kittens
+```
+
+![](/docs/notebooks/gens/composite_batch.webp)
+
+- Input images passed with `imgs` are shared by every prompt and uploaded only once.
+- `job.status()` returns the job's state (e.g. `"RUNNING"` or `"SUCCEEDED"`) without waiting, and `job.cancel()` cancels it.
+- A job keeps running if you stop `wait()` or your Python session ends. To resume it later, recreate it from its name (`job.name`) with the same save options: `BatchJob("batches/...", g, save_dir="imgs").wait()`.
+- From the command line, use the `--batch` flag.
+
 ## Avoiding AI Slop
 
 Image models fill everything a prompt leaves open with generic defaults, and the result is what people call AI slop. Setting `noslop=True` appends a [list of common tells of AI-generated images](gemimg/prompts/IMAGE_AI_SLOP_SMELLS.md) to the end of your prompt as things to avoid, and raises the thinking level to `HIGH` so the model more-closely checks its work against that list. Your mileage may vary depending on domain. ([Jupyter Notebook](docs/notebooks/noslop.ipynb))

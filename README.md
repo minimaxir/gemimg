@@ -159,7 +159,7 @@ The `Grid` class lets you specify:
 
 - `rows` and `cols`: Grid dimensions
 - `aspect_ratio`: Aspect ratio for the base grid (default: "1:1")
-- `image_size`: "1K", "2K", or "4K" (default: "2K")
+- `image_size`: "1K", "2K", "4K", or "8K" (default: "2K")
 - `save_original_image`: Whether to also save the full grid image (default: True)
 
 Now you can generate multiple images with a single call by describing a grid layout in your prompt:

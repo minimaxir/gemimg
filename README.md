@@ -239,9 +239,8 @@ Without `noslop` (left), the model invents a market day and a stack of slogans t
 
 - `noslop` adds about 4,100 input tokens to each generation, plus the extra thinking tokens from the `HIGH` thinking level. (cost-wise this is typically not a huge increase)
 - Explicit instructions in your prompt always take precedence, so you can still ask for a specific style or for specific text.
-- From the command line, use the `--noslop` flag.
 
-Note that the `noslop` prompt may change at any time, although regressions are aimed to be minimal.
+Note that the prompt may change at any time, although regressions are aimed to be minimal.
 
 ## Command-Line Interface
 
@@ -255,7 +254,7 @@ gemimg "A kitten with prominent purple-and-green fur."
 python -m gemimg "A kitten with prominent purple-and-green fur."
 ```
 
-Common options: `-i/--input-images`, `-o/--output-file`, `--aspect-ratio`, `--output-dir`, `-n` (number of images), `--webp`, `--store-prompt`, `-f/--force`. The API key can be provided via `--api-key` or the `GEMINI_API_KEY` environment variable.
+Common options: `-i/--input-images`, `-o/--output-file`, `--aspect-ratio`, `--output-dir`, `-n` (number of images), `--webp`, `--store-prompt`, `-f/--force`, `--noslop`. The API key can be provided via `--api-key` or the `GEMINI_API_KEY` environment variable.
 
 ## Miscellaneous Notes
 

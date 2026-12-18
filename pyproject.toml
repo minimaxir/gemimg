@@ -4,8 +4,8 @@ build-backend = "uv_build"
 
 [project]
 name = "gemimg"
-version = "0.4.0"
-description = "Lightweight wrapper for generating and editing images from Nano Banana / Gemini 2.5 Flash Image."
+version = "0.5.0"
+description = "Lightweight wrapper for generating and editing images with Google's Nano Banana models (Nano Banana 3 by default)."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
